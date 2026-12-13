@@ -59,7 +59,7 @@ Success: `200`
 {
   "token": "<signed-token>",
   "username": "admin",
-  "expiresAt": 1797
+  "expiresAt": 1797243330
 }
 ```
 
