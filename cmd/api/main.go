@@ -52,6 +52,7 @@ func main() {
  if err=migrate(db); err!=nil { log.Fatalf("database migration: %v",err) }
  if err=seedProducts(db); err!=nil { log.Fatalf("seed products: %v",err) }
  if err=ensureAdmin(db); err!=nil { log.Fatalf("admin bootstrap: %v",err) }
+ if err=ensureCashier(db); err!=nil { log.Fatalf("cashier bootstrap: %v",err) }
  uploadDir:=envOr("UPLOAD_DIR","uploads")
  if err=os.MkdirAll(uploadDir,0755); err!=nil { log.Fatal(err) }
  secret:=os.Getenv("AUTH_SECRET"); if len(secret)<32 { log.Fatal("AUTH_SECRET must be at least 32 characters") }
@@ -59,6 +60,8 @@ func main() {
  mux:=http.NewServeMux()
  mux.HandleFunc("GET /api/health",s.health)
  mux.HandleFunc("POST /api/admin/login",s.login)
+ mux.HandleFunc("POST /api/cashier/login",s.cashierLogin)
+ mux.Handle("POST /api/transactions/sync",s.requireCashier(http.HandlerFunc(s.syncTransactions)))
  mux.HandleFunc("GET /api/products",s.listProducts)
  mux.Handle("POST /api/products",s.requireAdmin(http.HandlerFunc(s.createProduct)))
  mux.HandleFunc("GET /api/products/{id}",s.getProduct)
@@ -83,7 +86,11 @@ func migrate(db *sql.DB) error {
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
  );
- CREATE INDEX IF NOT EXISTS idx_products_active_category ON products(active,category);`)
+ CREATE INDEX IF NOT EXISTS idx_products_active_category ON products(active,category);
+ CREATE TABLE IF NOT EXISTS cashiers (id BIGSERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ CREATE TABLE IF NOT EXISTS transactions (id BIGSERIAL PRIMARY KEY, client_transaction_id TEXT NOT NULL UNIQUE, cashier_id BIGINT NOT NULL REFERENCES cashiers(id), client_created_at TIMESTAMPTZ NOT NULL, synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), subtotal BIGINT NOT NULL CHECK(subtotal >= 0), total BIGINT NOT NULL CHECK(total >= 0), payment_method TEXT NOT NULL CHECK(payment_method = 'cash'), amount_received BIGINT NOT NULL CHECK(amount_received >= 0), change_amount BIGINT NOT NULL CHECK(change_amount >= 0), payload_hash TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS idx_transactions_synced_at ON transactions(synced_at);
+ CREATE TABLE IF NOT EXISTS transaction_items (id BIGSERIAL PRIMARY KEY, transaction_id BIGINT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, product_id BIGINT NOT NULL REFERENCES products(id), product_name TEXT NOT NULL, unit_price BIGINT NOT NULL CHECK(unit_price >= 0), quantity INTEGER NOT NULL CHECK(quantity > 0), line_total BIGINT NOT NULL CHECK(line_total >= 0));`)
  return err
 }
 func seedProducts(db *sql.DB) error {
