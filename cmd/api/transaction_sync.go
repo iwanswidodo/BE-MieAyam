@@ -58,6 +58,10 @@ func (s *server) storeTransaction(r *http.Request,tx syncTransaction,cashierID s
  if tx.AmountReceived<tx.Total || tx.Change!=tx.AmountReceived-tx.Total{return 0,time.Time{},"",errors.New("amountReceived or change is invalid")}
  canonical,err:=json.Marshal(tx);if err!=nil{return 0,time.Time{},"",err};sum:=sha256.Sum256(canonical);hash:=hex.EncodeToString(sum[:])
  dbtx,err:=s.db.BeginTx(r.Context(),nil);if err!=nil{return 0,time.Time{},"",fmt.Errorf("database: %w",err)};defer dbtx.Rollback()
+
+ // Serialize attempts for the same client transaction ID. The lock is scoped
+ // to this transaction and prevents concurrent retries racing the unique key.
+ if _,err=dbtx.ExecContext(r.Context(),"SELECT pg_advisory_xact_lock(hashtext($1))",tx.ID);err!=nil{return 0,time.Time{},"",fmt.Errorf("database: %w",err)}
  var existingID int64;var existingHash string;var existingAt time.Time
  err=dbtx.QueryRowContext(r.Context(),"SELECT id,payload_hash,synced_at FROM transactions WHERE client_transaction_id=$1",tx.ID).Scan(&existingID,&existingHash,&existingAt)
  if err==nil {if existingHash!=hash{return 0,time.Time{},"",errIdempotencyConflict};return existingID,existingAt,"already_synced",nil}
